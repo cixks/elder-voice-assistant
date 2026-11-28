@@ -35,4 +35,13 @@ final class Ui {
         int p = dp(context, 20); layout.setPadding(p, p, p, p);
         return layout;
     }
+
+    static Button symbolButton(Context context, String symbol, String meaning, View.OnClickListener listener) {
+        Button button = button(context, symbol, listener);
+        button.setTextSize(32);
+        button.setMinHeight(dp(context, 64));
+        button.setContentDescription(meaning);
+        button.setTooltipText(meaning);
+        return button;
+    }
 }

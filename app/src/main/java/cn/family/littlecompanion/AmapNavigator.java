@@ -38,10 +38,18 @@ final class AmapNavigator {
 
         String label(int index) {
             StringBuilder text = new StringBuilder();
-            text.append(index).append(". ").append(title);
-            if (distanceMeters >= 0) text.append("（直线约").append(formatDistance(distanceMeters)).append("）");
-            if (!address.isEmpty()) text.append("\n").append(address);
+            String shortTitle = title;
+            if (title.codePointCount(0, title.length()) > 16) {
+                shortTitle = title.substring(0, title.offsetByCodePoints(0, 16)) + "…";
+            }
+            text.append(index).append(". ").append(shortTitle);
+            if (distanceMeters >= 0) text.append("\n直线约").append(formatDistance(distanceMeters));
             return text.toString();
+        }
+
+        String spokenLabel(int index) {
+            return "第" + index + "个，" + title
+                    + (distanceMeters >= 0 ? "，直线约" + formatDistance(distanceMeters) : "");
         }
     }
 

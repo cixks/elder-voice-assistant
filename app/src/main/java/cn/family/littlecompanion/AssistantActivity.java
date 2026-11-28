@@ -70,19 +70,22 @@ public final class AssistantActivity extends Activity {
 
         panel = Ui.column(this);
         panel.setBackground(Ui.background(Color.rgb(245, 250, 247), 24, this));
-        panel.addView(Ui.text(this, "小伴", 15));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(Ui.text(this, "小伴", 15), new LinearLayout.LayoutParams(0, -2, 1));
+        Button close = Ui.symbolButton(this, "×", "收起面板，导航继续", v -> finish());
+        header.addView(close, new LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 64)));
+        panel.addView(header);
         status = Ui.text(this, "准备好了", 25); panel.addView(status);
         detail = Ui.text(this, "", 18); panel.addView(detail);
 
-        action = Ui.button(this, "麦克风", v -> {
+        action = Ui.symbolButton(this, "🎤", "说话", v -> {
             if (!settings.bool("hold_to_talk", false)) {
                 if (recordingNow()) input.finish(); else startRecording();
             }
         });
-        action.setTextSize(23);
+        action.setTextSize(40);
         action.setMinHeight(Ui.dp(this, 88));
-        action.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_companion, 0, 0, 0);
-        action.setCompoundDrawablePadding(Ui.dp(this, 10));
         action.setOnTouchListener((view, event) -> {
             if (!settings.bool("hold_to_talk", false)) return false;
             switch (event.getActionMasked()) {
@@ -103,10 +106,9 @@ public final class AssistantActivity extends Activity {
         });
         panel.addView(action);
 
-        replay = Ui.button(this, "重新播放当前语音", v -> {
+        replay = Ui.symbolButton(this, "🔊", "重新播放当前回答", v -> {
             if (!currentAnswer.isEmpty()) say(currentAnswer, this::showAnswerReady);
         });
-        replay.setTextSize(21);
         replay.setTextColor(Ui.GREEN);
         replay.setMinHeight(Ui.dp(this, 68));
         replay.setVisibility(View.GONE);
@@ -114,12 +116,12 @@ public final class AssistantActivity extends Activity {
 
         confirmationButtons = new LinearLayout(this);
         confirmationButtons.setOrientation(LinearLayout.HORIZONTAL);
-        Button yes = Ui.button(this, "✓\n对，继续", v -> {
+        Button yes = Ui.symbolButton(this, "✓", "理解正确，继续执行", v -> {
             if (state != State.CONFIRMING || pending == null) return;
             setState(State.WORKING, "正在处理", "稍等一下");
             executePending();
         });
-        Button no = Ui.button(this, "✕\n不对，重说", v -> {
+        Button no = Ui.symbolButton(this, "✕", "理解不对，重新说需求", v -> {
             if (state != State.CONFIRMING) return;
             pending = null;
             ready();
@@ -128,7 +130,7 @@ public final class AssistantActivity extends Activity {
         yes.setTextColor(Ui.GREEN);
         no.setTextColor(Color.rgb(166, 39, 39));
         for (Button button : new Button[]{yes, no}) {
-            button.setTextSize(26);
+            button.setTextSize(44);
             button.setMinHeight(Ui.dp(this, 112));
             LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             layout.setMargins(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
@@ -150,27 +152,25 @@ public final class AssistantActivity extends Activity {
         naviPanel.addView(naviSummary);
         LinearLayout naviActions = new LinearLayout(this);
         naviActions.setOrientation(LinearLayout.HORIZONTAL);
-        replayNavi = Ui.button(this, "重播指引", v -> startService(
+        replayNavi = Ui.symbolButton(this, "🔊", "重播当前导航指引", v -> startService(
                 new Intent(this, WalkNaviService.class).setAction(WalkNaviService.ACTION_REPEAT_PROMPT)));
-        stopNavi = Ui.button(this, "结束步行导航", v -> startService(
+        stopNavi = Ui.symbolButton(this, "⏹", "结束步行导航", v -> startService(
                 new Intent(this, WalkNaviService.class).setAction(WalkNaviService.ACTION_STOP)));
         stopNavi.setTextColor(Color.rgb(166, 39, 39));
         for (Button button : new Button[]{replayNavi, stopNavi}) {
-            button.setTextSize(21);
             button.setMinHeight(Ui.dp(this, 76));
             LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             layout.setMargins(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
             naviActions.addView(button, layout);
         }
         naviPanel.addView(naviActions);
-        naviPanel.addView(Ui.button(this, "问其他问题", v -> {
+        naviPanel.addView(Ui.symbolButton(this, "🎤", "问其他问题", v -> {
             cancelWork();
             ready();
         }));
         naviPanel.setVisibility(View.GONE);
         panel.addView(naviPanel);
 
-        panel.addView(Ui.button(this, "关闭 / 收起", v -> finish()));
         setContentView(panel);
         getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
         WalkNaviService.setUiListener(naviUiListener);
@@ -309,7 +309,7 @@ public final class AssistantActivity extends Activity {
                 if (destination.trim().isEmpty() || destination.matches("(那里|那个地方|上次那个地方|某某地方|附近|那个医院|上次那个医院)")) {
                     say("请告诉我具体地名。", this::ready); return;
                 }
-                if (destination.matches("(家|回家|我家|家里)")) {
+                if (SavedPlaces.find(this, destination) == null && destination.matches("(家|回家|我家|家里)")) {
                     destination = settings.get("home", "");
                     if (destination.trim().isEmpty()) { error("还没设置家的地址，请让家人设置"); return; }
                 }
@@ -351,6 +351,13 @@ public final class AssistantActivity extends Activity {
     }
 
     private void searchAmapDestination(String place) {
+        SavedPlaces.Place saved = SavedPlaces.find(this, place);
+        if (saved != null) {
+            AmapNavigator.SearchResult target = new AmapNavigator.SearchResult(false, 0, 0,
+                    java.util.Collections.singletonList(saved.candidate()));
+            say("好，前往" + saved.name, () -> startWalkNavi(saved.candidate(), target));
+            return;
+        }
         final int ticket = generation;
         setState(State.WORKING, "正在查找：" + place, "请稍等，正在确认地点");
         AmapNavigator.searchDestination(this, settings, place, new AmapNavigator.SearchCallback() {
@@ -380,6 +387,7 @@ public final class AssistantActivity extends Activity {
         for (int i = 0; i < result.candidates.size(); i++) {
             final AmapNavigator.Candidate candidate = result.candidates.get(i);
             final String label = candidate.label(i + 1);
+            final String spokenLabel = candidate.spokenLabel(i + 1);
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
             Button choice = Ui.button(this, label, v -> {
@@ -391,9 +399,9 @@ public final class AssistantActivity extends Activity {
             choice.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             choice.setMinHeight(Ui.dp(this, 72));
             row.addView(choice, new LinearLayout.LayoutParams(0, -2, 1));
-            Button read = Ui.button(this, "🔊", v -> output.say(label, null));
+            Button read = Ui.button(this, "🔊", v -> output.say(spokenLabel, null));
             read.setTextSize(26);
-            read.setContentDescription("朗读：" + label);
+            read.setContentDescription("朗读：" + spokenLabel);
             read.setMinHeight(Ui.dp(this, 72));
             row.addView(read, new LinearLayout.LayoutParams(Ui.dp(this, 72), -2));
             destinationChoices.addView(row);
@@ -495,9 +503,11 @@ public final class AssistantActivity extends Activity {
         boolean replayVisible = !currentAnswer.isEmpty() && (value == State.IDLE || value == State.SPEAKING);
         replay.setVisibility(replayVisible ? View.VISIBLE : View.GONE);
         boolean recording = value == State.LISTENING;
-        action.setText(recording ? (settings.bool("hold_to_talk", false) ? "松开发送" : "结束录音")
-                : (settings.bool("hold_to_talk", false) ? "按住说话" : "点击录音"));
-        action.setContentDescription(action.getText());
+        action.setText(recording ? "⏹" : "🎤");
+        String micMeaning = recording ? (settings.bool("hold_to_talk", false) ? "松开发送" : "结束录音")
+                : (settings.bool("hold_to_talk", false) ? "按住说话" : "点击录音");
+        action.setContentDescription(micMeaning);
+        action.setTooltipText(micMeaning);
     }
 
     private void cancelWork() {

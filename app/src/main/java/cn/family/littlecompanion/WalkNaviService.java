@@ -193,12 +193,27 @@ public final class WalkNaviService extends Service {
                 if (destroyed || directionOverlay == null) return;
                 Long time = location == null ? null : location.getTime();
                 long age = time == null ? Long.MAX_VALUE : System.currentTimeMillis() - time;
-                if (!routeStarted || location == null || age < -5000 || age > 10000
-                        || !Float.isFinite(location.getAccuracy()) || location.getAccuracy() <= 0
-                        || location.getAccuracy() > 35) {
-                    directionOverlay.waiting(location == null ? "尚未收到导航位置"
-                            : age < -5000 || age > 10000 ? "导航位置过期，等待新定位"
-                            : "定位精度不足，请到开阔处稍候");
+                if (!routeStarted) {
+                    directionOverlay.waiting("步行路线尚未就绪，请稍候");
+                    return;
+                }
+                if (location == null) {
+                    directionOverlay.waiting("尚未收到导航位置");
+                    return;
+                }
+                if (age < -5000 || age > 10000) {
+                    directionOverlay.waiting("导航位置过期，等待新定位");
+                    return;
+                }
+                float accuracy = location.getAccuracy();
+                if (!Float.isFinite(accuracy) || accuracy <= 0) {
+                    directionOverlay.waiting("导航未返回有效定位精度，请继续听语音");
+                    return;
+                }
+                if (accuracy > 35) {
+                    String source = location.getLocationType() == 0 ? "卫星" : "网络";
+                    directionOverlay.waiting(source + "定位误差约" + Math.round(accuracy)
+                            + "米，需35米以内；请到开阔处");
                     return;
                 }
                 WalkRouteDirection direction = WalkRouteDirection.calculate(directionPath, location);
