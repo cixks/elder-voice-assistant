@@ -7,6 +7,7 @@ import com.amap.api.navi.model.AMapNaviPath;
 import com.amap.api.navi.model.AMapNaviStep;
 import com.amap.api.navi.model.NaviLatLng;
 import java.util.List;
+import java.util.ArrayList;
 
 /** Uses matched walking-route geometry, never the direct bearing to the destination. */
 final class WalkRouteDirection {
@@ -16,6 +17,89 @@ final class WalkRouteDirection {
     private WalkRouteDirection(float bearing, double meters) {
         this.bearing = bearing;
         this.meters = Math.max(0, (int) Math.round(meters));
+    }
+
+    /** Walking SDKs may omit match flags/indices: match geometry conservatively instead. */
+    static final class Tracker {
+        private final List<NaviLatLng> points = new ArrayList<>();
+        private final List<Integer> ends = new ArrayList<>();
+        private final List<Double> cumulative = new ArrayList<>();
+        private int previous = -1;
+
+        void reset(AMapNaviPath path) {
+            points.clear(); ends.clear(); cumulative.clear(); previous = -1;
+            if (path == null || path.getSteps() == null) return;
+            for (AMapNaviStep step : path.getSteps()) {
+                List<NaviLatLng> coords = step.getCoords();
+                if (coords == null) continue;
+                for (NaviLatLng p : coords) {
+                    if (!valid(p)) { points.clear(); ends.clear(); return; }
+                    if (points.isEmpty() || distance(points.get(points.size() - 1), p) > 0.5) points.add(p);
+                }
+                if (!points.isEmpty()) ends.add(points.size() - 1);
+            }
+            double total = 0;
+            for (int i = 0; i < points.size(); i++) {
+                if (i > 0) total += distance(points.get(i - 1), points.get(i));
+                cumulative.add(total);
+            }
+        }
+
+        WalkRouteDirection calculate(AMapNaviLocation location) {
+            if (location == null || !valid(location.getCoord()) || points.size() < 2) return null;
+            NaviLatLng position = location.getCoord();
+            int best = -1;
+            double nearest = Double.MAX_VALUE, second = Double.MAX_VALUE;
+            NaviLatLng projected = null;
+            double scale = Math.cos(Math.toRadians(position.getLatitude()));
+            // Continuity limits prevent jumping to a distant loop in the route.
+            int first = previous < 0 ? 0 : Math.max(0, previous - 3);
+            int last = points.size() - 1;
+            if (previous >= 0) {
+                last = previous + 1;
+                while (last < points.size() - 1 && cumulative.get(last) - cumulative.get(previous) < 100) last++;
+            }
+            double[] errors = new double[last - first];
+            java.util.Arrays.fill(errors, Double.MAX_VALUE);
+            for (int i = first; i < last; i++) {
+                NaviLatLng a = points.get(i), b = points.get(i + 1);
+                double dx = (b.getLongitude() - a.getLongitude()) * scale, dy = b.getLatitude() - a.getLatitude();
+                double denominator = dx * dx + dy * dy;
+                if (denominator < 1e-16) continue;
+                double t = ((position.getLongitude() - a.getLongitude()) * scale * dx
+                        + (position.getLatitude() - a.getLatitude()) * dy) / denominator;
+                t = Math.max(0, Math.min(1, t));
+                NaviLatLng p = new NaviLatLng(a.getLatitude() + t * dy,
+                        a.getLongitude() + t * (b.getLongitude() - a.getLongitude()));
+                double error = distance(position, p);
+                errors[i - first] = error;
+                if (error < nearest) {
+                    nearest = error; best = i; projected = p;
+                }
+            }
+            if (best >= 0) {
+                for (int i = first; i < last; i++) {
+                    // Dense points along the same straight road are not ambiguous alternatives.
+                    boolean distant = Math.abs(cumulative.get(i) - cumulative.get(best)) > 50;
+                    boolean differentDirection = Math.abs(delta(bearing(points.get(i), points.get(i + 1))
+                            - bearing(points.get(best), points.get(best + 1)))) > 45;
+                    if (Math.abs(i - best) > 1 && (distant || differentDirection)) {
+                        second = Math.min(second, errors[i - first]);
+                    }
+                }
+            }
+            if (best < 0 || nearest > 30 || second - nearest < 8) return null;
+            previous = best;
+            float heading = bearing(points.get(best), points.get(best + 1));
+            double remaining = distance(projected, points.get(best + 1));
+            int end = points.size() - 1;
+            for (int boundary : ends) { if (boundary > best) { end = boundary; break; } }
+            for (int i = best + 1; i < end; i++) {
+                if (Math.abs(delta(bearing(points.get(i), points.get(i + 1)) - heading)) > 30) break;
+                remaining += distance(points.get(i), points.get(i + 1));
+            }
+            return new WalkRouteDirection(heading, remaining);
+        }
     }
 
     static WalkRouteDirection calculate(AMapNaviPath path, AMapNaviLocation location) {
@@ -68,6 +152,12 @@ final class WalkRouteDirection {
     }
 
     static float delta(float angle) { return ((angle % 360) + 540) % 360 - 180; }
+
+    String compassLabel() {
+        String[] names = {"北", "东北", "东", "东南", "南", "西南", "西", "西北"};
+        int index = Math.round(((bearing % 360 + 360) % 360) / 45f) % 8;
+        return names[index];
+    }
 
     private static boolean valid(NaviLatLng p) {
         return p != null && Double.isFinite(p.getLatitude()) && Double.isFinite(p.getLongitude())

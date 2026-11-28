@@ -32,6 +32,10 @@ final class WalkDirectionOverlay implements SensorEventListener {
     private final WindowManager windows;
     private final PowerManager power;
     private final Sensor rotation;
+    private final Sensor accelerometer, magnetic;
+    private final float[] gravity = new float[3], field = new float[3];
+    private long gravityAt, magneticAt;
+    private int magneticAccuracy = SensorManager.SENSOR_STATUS_UNRELIABLE;
     private final float[] matrix = new float[9], remapped = new float[9];
     private LinearLayout panel;
     private TextView distance, status;
@@ -50,6 +54,8 @@ final class WalkDirectionOverlay implements SensorEventListener {
         windows = context.getSystemService(WindowManager.class);
         power = context.getSystemService(PowerManager.class);
         rotation = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+        accelerometer = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        magnetic = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
         tick.run();
     }
 
@@ -81,9 +87,15 @@ final class WalkDirectionOverlay implements SensorEventListener {
             if (screenOn && permitted) {
                 if (panel != null && panelScreenWidth != context.getResources().getDisplayMetrics().widthPixels) hide();
                 show();
-                if (!listening && rotation != null && sensors != null) {
-                    listening = sensors.registerListener(WalkDirectionOverlay.this, rotation,
+                if (!listening && sensors != null) {
+                    if (rotation != null) listening = sensors.registerListener(WalkDirectionOverlay.this, rotation,
                             SensorManager.SENSOR_DELAY_UI, handler);
+                    if (!listening && accelerometer != null && magnetic != null) {
+                        boolean a = sensors.registerListener(WalkDirectionOverlay.this, accelerometer, SensorManager.SENSOR_DELAY_UI, handler);
+                        boolean m = sensors.registerListener(WalkDirectionOverlay.this, magnetic, SensorManager.SENSOR_DELAY_UI, handler);
+                        listening = a && m;
+                        if (!listening) sensors.unregisterListener(WalkDirectionOverlay.this);
+                    }
                 }
             } else {
                 stopSensor();
@@ -125,12 +137,30 @@ final class WalkDirectionOverlay implements SensorEventListener {
     }
 
     @Override public void onSensorChanged(SensorEvent event) {
-        if (closed || !screenOn || event.sensor.getType() != Sensor.TYPE_ROTATION_VECTOR) return;
+        if (closed || !screenOn) return;
         headingAt = SystemClock.elapsedRealtime();
-        headingValid = event.accuracy >= SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM;
-        // Rotation-vector heading error (radians), when supplied by the device.
-        if (event.values.length >= 5 && (event.values[4] < 0 || event.values[4] > Math.toRadians(25))) headingValid = false;
-        SensorManager.getRotationMatrixFromVector(matrix, event.values);
+        if (event.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR) {
+            headingValid = event.accuracy >= SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM;
+            // A negative heading-error estimate means "not supplied", not a bad heading.
+            if (event.values.length >= 5 && event.values[4] >= 0
+                    && event.values[4] > Math.toRadians(25)) headingValid = false;
+            SensorManager.getRotationMatrixFromVector(matrix, event.values);
+        } else {
+            if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+                System.arraycopy(event.values, 0, gravity, 0, 3);
+                gravityAt = headingAt;
+            } else if (event.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) {
+                System.arraycopy(event.values, 0, field, 0, 3);
+                magneticAt = headingAt;
+                magneticAccuracy = event.accuracy;
+            } else return;
+            double strength = Math.sqrt(field[0] * field[0] + field[1] * field[1] + field[2] * field[2]);
+            double acceleration = Math.sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]);
+            headingValid = gravityAt > 0 && magneticAt > 0 && headingAt - gravityAt < 1000 && headingAt - magneticAt < 1000
+                    && magneticAccuracy >= SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
+                    && strength >= 20 && strength <= 100 && acceleration >= 7 && acceleration <= 12;
+            if (!SensorManager.getRotationMatrix(matrix, null, gravity, field)) headingValid = false;
+        }
         int display = windows == null ? Surface.ROTATION_0 : windows.getDefaultDisplay().getRotation();
         int x = SensorManager.AXIS_X, y = SensorManager.AXIS_Y;
         if (display == Surface.ROTATION_90) { x = SensorManager.AXIS_Y; y = SensorManager.AXIS_MINUS_X; }
@@ -144,7 +174,10 @@ final class WalkDirectionOverlay implements SensorEventListener {
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {
-        if (accuracy < SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM) { headingValid = false; render(); }
+        if (sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) magneticAccuracy = accuracy;
+        if (sensor.getType() != Sensor.TYPE_ACCELEROMETER && accuracy < SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM) {
+            headingValid = false; render();
+        }
     }
 
     private void render() {
@@ -152,7 +185,7 @@ final class WalkDirectionOverlay implements SensorEventListener {
         long now = SystemClock.elapsedRealtime();
         boolean routeReady = route != null && now - routeAt <= 10000;
         boolean ready = routeReady && headingValid && now - headingAt <= 3000;
-        distance.setText(routeReady ? "本方向约 " + AmapNavigator.formatDistance(route.meters) : "本方向距离确认中");
+        distance.setText(routeReady ? "向" + route.compassLabel() + "约 " + AmapNavigator.formatDistance(route.meters) : "本方向距离确认中");
         if (ready) {
             float target = WalkRouteDirection.delta(route.bearing - (heading + declination));
             angle = hasAngle ? angle + 0.3f * WalkRouteDirection.delta(target - angle) : target;
@@ -162,7 +195,7 @@ final class WalkDirectionOverlay implements SensorEventListener {
         } else {
             hasAngle = false;
             if (!routeReady) status.setText(route != null ? "定位更新中，请稍候" : waiting);
-            else if (rotation == null || !listening) status.setText("方向传感器不可用，请听语音指引");
+            else if (!listening) status.setText("方向传感器不可用，请听语音指引");
             else status.setText("方向校准中：放平手机，远离磁铁");
         }
         arrow.ready = ready;
@@ -174,6 +207,7 @@ final class WalkDirectionOverlay implements SensorEventListener {
         if (sensors != null && listening) sensors.unregisterListener(this);
         listening = false;
         headingValid = false;
+        gravityAt = magneticAt = 0;
     }
 
     private void hide() {

@@ -379,7 +379,10 @@ public final class AssistantActivity extends Activity {
         destinationChoices.removeAllViews();
         for (int i = 0; i < result.candidates.size(); i++) {
             final AmapNavigator.Candidate candidate = result.candidates.get(i);
-            Button choice = Ui.button(this, candidate.label(i + 1), v -> {
+            final String label = candidate.label(i + 1);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            Button choice = Ui.button(this, label, v -> {
                 destinationChoices.removeAllViews();
                 say("好，为您步行导航到" + candidate.title, () -> startWalkNavi(candidate, result));
             });
@@ -387,7 +390,13 @@ public final class AssistantActivity extends Activity {
             choice.setAllCaps(false);
             choice.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             choice.setMinHeight(Ui.dp(this, 72));
-            destinationChoices.addView(choice);
+            row.addView(choice, new LinearLayout.LayoutParams(0, -2, 1));
+            Button read = Ui.button(this, "🔊", v -> output.say(label, null));
+            read.setTextSize(26);
+            read.setContentDescription("朗读：" + label);
+            read.setMinHeight(Ui.dp(this, 72));
+            row.addView(read, new LinearLayout.LayoutParams(Ui.dp(this, 72), -2));
+            destinationChoices.addView(row);
         }
         setState(State.CHOOSING_DEST, "找到几个地点", "请点选您要去哪一个");
         output.say("找到几个地点，请点选您要去哪一个", null);

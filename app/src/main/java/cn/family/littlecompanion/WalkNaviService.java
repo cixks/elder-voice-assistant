@@ -62,6 +62,7 @@ public final class WalkNaviService extends Service {
     private AMapNavi navi;
     private WalkDirectionOverlay directionOverlay;
     private AMapNaviPath directionPath;
+    private final WalkRouteDirection.Tracker directionTracker = new WalkRouteDirection.Tracker();
     private PowerManager.WakeLock wakeLock;
     private String destName = "";
     private double destLat, destLng, fromLat, fromLng;
@@ -145,6 +146,7 @@ public final class WalkNaviService extends Service {
         @Override public void onCalculateRouteSuccess(AMapCalcRouteResult result) {
             if (destroyed || navi == null) return;
             directionPath = navi.getNaviPath();
+            directionTracker.reset(directionPath);
             if (directionOverlay != null) directionOverlay.waiting("路线已就绪，等待当前位置");
             routeStarted = true;
             lastInstruction = "路线已规划好，开始步行导航";
@@ -194,17 +196,22 @@ public final class WalkNaviService extends Service {
                 if (!routeStarted || location == null || age < -5000 || age > 10000
                         || !Float.isFinite(location.getAccuracy()) || location.getAccuracy() <= 0
                         || location.getAccuracy() > 35) {
-                    directionOverlay.waiting("定位确认中，请到开阔处稍候");
+                    directionOverlay.waiting(location == null ? "尚未收到导航位置"
+                            : age < -5000 || age > 10000 ? "导航位置过期，等待新定位"
+                            : "定位精度不足，请到开阔处稍候");
                     return;
                 }
                 WalkRouteDirection direction = WalkRouteDirection.calculate(directionPath, location);
-                directionOverlay.update(direction, location);
+                if (direction == null) direction = directionTracker.calculate(location);
+                if (direction == null) directionOverlay.waiting("路线方向未确认，请继续听语音");
+                else directionOverlay.update(direction, location);
             });
         }
 
         @Override public void onReCalculateRouteForYaw() {
             if (destroyed) return;
             directionPath = null;
+            directionTracker.reset(null);
             if (directionOverlay != null) directionOverlay.waiting("偏离路线，正在重新规划");
             lastInstruction = "检测到偏离路线，正在为您重新规划";
             publish(true, destName, lastInstruction, lastSummary);
@@ -301,6 +308,7 @@ public final class WalkNaviService extends Service {
 
     private void closeDirectionOverlay() {
         directionPath = null;
+        directionTracker.reset(null);
         if (directionOverlay != null) { directionOverlay.close(); directionOverlay = null; }
     }
 
