@@ -62,12 +62,33 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: gradle --no-daemon assembleDebug
-      - name: Prepare family trial package
-        run: cp app/build/outputs/apk/debug/app-debug.apk elder-voice-assistant.apk
+      - name: Prepare architecture-specific trial packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python3 - <<'PY'
+          import json, pathlib, shutil
+          out = pathlib.Path('app/build/outputs/apk/debug')
+          metadata = json.loads((out / 'output-metadata.json').read_text())
+          names = {'arm64-v8a': 'elder-voice-assistant.apk',
+                   'armeabi-v7a': 'elder-voice-assistant-armv7.apk'}
+          copied = set()
+          for element in metadata.get('elements', []):
+              abi = next((f.get('value') for f in element.get('filters', [])
+                          if f.get('filterType') == 'ABI'), None)
+              if abi in names:
+                  shutil.copy2(out / element['outputFile'], pathlib.Path('dist') / names[abi])
+                  copied.add(abi)
+          missing = set(names) - copied
+          if missing:
+              raise SystemExit(f'Missing ABI APK(s): {sorted(missing)}')
+          PY
+          ls -lh dist
       - uses: actions/upload-artifact@v4
         with:
           name: elder-voice-assistant-apk
-          path: elder-voice-assistant.apk
+          path: dist/*.apk
       - name: Publish downloadable APK
         uses: actions/github-script@v7
         with:
@@ -79,11 +100,13 @@ jobs:
               tag_name: tag,
               target_commitish: context.sha,
               name: `家庭试用版 ${tag}`,
-              body: '自动构建的调试版APK，尚未进行真机验收。请勿用于无人陪同导航或依赖识图付款。'
+              body: '自动构建的调试版APK，按手机系统架构分包以减少下载体积。多数较新手机下载 elder-voice-assistant.apk（arm64）；仅32位系统下载 elder-voice-assistant-armv7.apk。尚未进行真机验收，请勿用于无人陪同导航或依赖识图付款。'
             });
-            await github.rest.repos.uploadReleaseAsset({
-              ...context.repo,
-              release_id: release.data.id,
-              name: 'elder-voice-assistant.apk',
-              data: fs.readFileSync('elder-voice-assistant.apk')
-            });
+            for (const name of fs.readdirSync('dist').filter(name => name.endsWith('.apk'))) {
+              await github.rest.repos.uploadReleaseAsset({
+                ...context.repo,
+                release_id: release.data.id,
+                name,
+                data: fs.readFileSync(`dist/${name}`)
+              });
+            }
